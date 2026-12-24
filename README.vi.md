@@ -22,7 +22,7 @@
 - **Mặc định tải video kèm phụ đề:** chọn *Chỉ video* hoặc *Chỉ phụ đề* khi chỉ cần một loại.
 - **Trang tải HLS:** chọn chất lượng và audio riêng, tải song song các đoạn, ghép thành `.ts` hoặc `.mp4`, chuyển phụ đề sang SRT hoặc VTT.
 - **Ghi luồng MediaSource:** phương án dự phòng cho player phát qua `blob:` mà không có link tải. Extension chép lại dữ liệu player nạp vào trong lúc video chạy.
-- **Giao diện 2 ngôn ngữ:** Tiếng Việt và English. Font Be Vietnam Pro được đóng gói sẵn nên chạy được offline.
+- **Giao diện 2 ngôn ngữ:** Tiếng Việt và English. Font Google Sans được đóng gói sẵn nên chạy được offline.
 
 ## Cài đặt
 
@@ -71,4 +71,4 @@ Chỉ dùng để lưu nội dung bạn có quyền giữ: nội dung của chí
 
 ## Giấy phép
 
-Mã nguồn theo giấy phép [MIT](LICENSE). Font [Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) đi kèm theo [SIL Open Font License 1.1](fonts/OFL.txt).
+Mã nguồn theo giấy phép [MIT](LICENSE). Font [Google Sans](https://github.com/googlefonts/googlesans) đi kèm theo [SIL Open Font License 1.1](fonts/OFL.txt).

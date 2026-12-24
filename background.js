@@ -26,7 +26,8 @@ function persist(tabId) {
   chrome.storage.session.set({ [key(tabId)]: mem.get(tabId) || {} }).catch(() => {});
   const n = Object.keys(mem.get(tabId) || {}).length;
   chrome.action.setBadgeText({ tabId, text: n ? String(n) : '' }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ tabId, color: '#2563eb' }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId, color: '#c4f542' }).catch(() => {});
+  chrome.action.setBadgeTextColor?.({ tabId, color: '#0a0b0f' }).catch(() => {});
 }
 
 async function addItem(tabId, item) {

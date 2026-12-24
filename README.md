@@ -22,7 +22,7 @@
 - **Video + subtitles by default**: choose *Video only* or *Subtitles only* if you need just one.
 - **HLS downloader**: pick the quality and separate audio track, download segments in parallel, save as `.ts` or `.mp4` (fMP4), and convert subtitles to SRT or WebVTT.
 - **MediaSource recorder**: a fallback for players that stream through `blob:` with no usable link. It copies the data the player appends while the video plays, including what was buffered before you pressed record, and saves picture and sound as one MP4.
-- **Bilingual UI**: English / Tiếng Việt, switchable in the popup. Ships the Be Vietnam Pro font locally, so it works offline.
+- **Bilingual UI**: English / Tiếng Việt, switchable in the popup. Ships the Google Sans font locally, so it works offline.
 
 ## Install (developer mode)
 
@@ -96,4 +96,4 @@ Contributions are welcome. Please open an issue first to discuss larger changes,
 
 ## License
 
-[MIT](LICENSE) for the code. The bundled [Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) font is licensed under the [SIL Open Font License 1.1](fonts/OFL.txt).
+[MIT](LICENSE) for the code. The bundled [Google Sans](https://github.com/googlefonts/googlesans) font is licensed under the [SIL Open Font License 1.1](fonts/OFL.txt).

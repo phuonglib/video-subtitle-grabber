@@ -1,11 +1,14 @@
 :root {
+  color-scheme: light dark;
   --bg: #ffffff;
-  --panel: #f5f6f8;
-  --text: #16181d;
-  --muted: #646b78;
-  --border: #e2e5ea;
-  --accent: #2563eb;
-  --accent-text: #ffffff;
+  --panel: #f4f5f2;
+  --text: #12140f;
+  --muted: #5d6258;
+  --border: #dde0d8;
+  --accent: #4a6600;       /* chữ, viền nhấn */
+  --fill: #c4f542;         /* nền nút chính, nhãn, thanh tiến độ */
+  --fill-hover: #b4e52f;
+  --fill-text: #0a0b0f;
   --warn-bg: #fff4e5;
   --warn-text: #8a4b00;
   --ok: #15803d;
@@ -13,12 +16,13 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #17191d;
-    --panel: #22252b;
-    --text: #e8eaee;
-    --muted: #9aa1ad;
-    --border: #33373f;
-    --accent: #3b82f6;
+    --bg: #0a0b0f;
+    --panel: #16181f;
+    --text: #f0f1f3;
+    --muted: #a0a4ad;
+    --border: #2a2e38;
+    --accent: #c4f542;
+    --fill-hover: #d6ff66;
     --warn-bg: #3a2a12;
     --warn-text: #f5c36b;
     --ok: #4ade80;
@@ -31,7 +35,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 13px/1.45 "Google Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 button, select, input {
   font: inherit;
@@ -40,22 +44,25 @@ button, select, input {
 button {
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 4px 10px;
   cursor: pointer;
   white-space: nowrap;
 }
 button:hover { border-color: var(--accent); }
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--fill-text);
+  font-weight: 600;
 }
+button.primary:hover:not(:disabled) { background: var(--fill-hover); border-color: var(--fill-hover); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: .5; cursor: default; }
 select {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 4px 6px;
   max-width: 100%;
 }
@@ -76,7 +83,7 @@ h2 {
 }
 .item {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 8px 10px;
   margin-bottom: 6px;
   background: var(--panel);
@@ -97,8 +104,8 @@ h2 {
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--fill);
+  color: var(--fill-text);
   margin-right: 4px;
   text-transform: uppercase;
 }
@@ -109,7 +116,7 @@ h2 {
   border-radius: 4px;
   overflow: hidden;
 }
-.bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.bar > div { height: 100%; width: 0; background: var(--fill); transition: width .2s; }
 
 /* ---- Ô tên file, hộp thoại tải ---- */
 input[type="text"] {
