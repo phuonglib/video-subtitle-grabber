@@ -163,7 +163,50 @@ chrome.downloads.onChanged.addListener((d) => {
   else if (d.state?.current === 'complete') chrome.storage.session.remove(DL + d.id).catch(() => {});
 });
 
+// Trang đã nạp video trước khi bộ ghi kịp theo dõi → tải lại trang rồi tự ghi khi player nạp dữ liệu.
+// Chạy ở đây vì popup có thể đóng khi người dùng bấm phát trong trang.
+const pendingRecord = new Map(); // tabId → lần yêu cầu mới nhất
+async function recordAfterReload({ tabId, origin, rate }) {
+  const token = {};
+  pendingRecord.set(tabId, token);
+  try {
+    // Đánh dấu trang cũ để không bắt đầu ghi nhầm trước khi nó được thay.
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', injectImmediately: true, func: () => void (window.__vdOld = true) }).catch(() => {});
+    await chrome.tabs.reload(tabId);
+    const until = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < until && pendingRecord.get(tabId) === token) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (!(await chrome.tabs.get(tabId).catch(() => null))) return false;
+      const res = await chrome.scripting
+        .executeScript({
+          target: { tabId, allFrames: true },
+          world: 'MAIN',
+          injectImmediately: true,
+          func: (want, speed) => {
+            const vd = window.__vd;
+            if (!vd || window.__vdOld || location.origin !== want) return false;
+            const st = vd.status();
+            if (st.recording) return true;
+            if (!st.video || !st.sbs.some((s) => s.live && s.appends > 0 && s.hasInit)) return false;
+            vd.startRecording(speed, true);
+            return true;
+          },
+          args: [origin, rate],
+        })
+        .catch(() => []);
+      if (res.some((r) => r.result)) return true;
+    }
+    return false;
+  } finally {
+    if (pendingRecord.get(tabId) === token) pendingRecord.delete(tabId);
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg?.type === 'recordAfterReload') {
+    recordAfterReload(msg).then(reply, () => reply(false));
+    return true;
+  }
   if (msg?.type === 'downloadMedia') {
     downloadMedia(msg).then((id) => reply({ id }), (e) => reply({ error: e.message }));
     return true;

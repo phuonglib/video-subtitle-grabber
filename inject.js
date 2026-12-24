@@ -279,6 +279,8 @@
       recording: S.recording,
       drm: S.drm,
       late: S.late,
+      // Có đủ mọi dữ liệu player đã nạp từ đầu? (script cũ còn trong trang không có trường này)
+      complete: S.sbs.some((r) => r.appends) && S.sbs.every((r) => !r.appends || !isLive(r) || (!r.late && !r.preFull)),
       hasMSE: !!(window.MediaSource || window.ManagedMediaSource),
       sbs: S.sbs.map((r) => ({ id: r.id, ms: r.ms ? S.sbs.findIndex((x) => x.ms === r.ms) : -1, mime: r.mime.replace(';unknown', ''), bytes: r.bytes, chunks: r.chunks.length, appends: r.appends, hasInit: !!r.init, live: isLive(r) })),
       found: S.found,

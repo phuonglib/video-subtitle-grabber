@@ -102,6 +102,7 @@ function scanPage() {
     top: window === window.top,
     title: document.title,
     url: location.href,
+    origin: location.origin,
     drm: document.documentElement.getAttribute('data-vd-drm'),
     media,
     tracks,
@@ -457,6 +458,16 @@ function recorderCard(container, frame, base) {
   rate.value = '4';
   rate.title = t('rateTitle');
   const bStart = btn(t('recStart'), async () => {
+    const st = await vdCall(frameId, 'status');
+    // Thiếu dữ liệu đầu video → tải lại trang rồi ghi (chỉ khi script được phép tự chạy lúc trang tải).
+    if (!st?.complete && !$('accessWarn')) {
+      bStart.disabled = true;
+      stopPolls();
+      ui.meta.textContent = t('recReload');
+      const ok = await chrome.runtime.sendMessage({ type: 'recordAfterReload', tabId: tab.id, origin: frame.origin, rate: +rate.value }).catch(() => false);
+      if (!ok) toast(t('noData'));
+      return render();
+    }
     await vdCall(frameId, 'startRecording', [+rate.value, true]);
     refresh();
   }, true);
@@ -698,7 +709,9 @@ async function render() {
   for (const f of frames) {
     const active = f.vd?.sbs?.filter((s) => s.appends > 0) || [];
     const hasBlob = f.media.some((m) => /^(blob|mediasource):/.test(m.src));
-    if (active.length) {
+    // Video đã nạp xong trước khi có bộ ghi → vẫn cho ghi (nút ghi sẽ tải lại trang).
+    const loadedBefore = hasBlob && f.vd?.video?.d > 0 && !f.vd.drm;
+    if (active.length || loadedBefore) {
       recorderCard($('videos'), f, base);
       nVideo++;
     } else if (hasBlob && !f.vd) {
