@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Grabber</title>
+  <link rel="icon" href="icons/icon32.png" />
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body { max-width: 680px; margin: 0 auto; padding: 28px 20px 60px; font-size: 14px; }
+    header { display: flex; align-items: center; gap: 10px; }
+    h1 { font-size: 22px; margin: 0; flex: 1; }
+    h2 { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 32px 0 4px; }
+    p { margin: 0 0 12px; max-width: 62ch; }
+    .field { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; margin: 10px 0; }
+    .key { display: flex; gap: 8px; }
+    .key input { flex: 1; }
+    input, select, button { min-height: 34px; }
+    input[type="checkbox"], input[type="range"] { min-height: 0; }
+    input[type="password"] { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+    label.line { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+    .res { grid-column: 2; font-size: 12px; } .res:empty { display: none; }
+    .ok { color: var(--ok); } .err { color: var(--err); }
+    #saved { min-height: 20px; }
+    .site { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--border); }
+    a { color: var(--accent); }
+    @media (max-width: 520px) { .field { grid-template-columns: 1fr; gap: 4px; } .res { grid-column: 1; } }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="28" height="28" />
+    <h1 data-i18n="setTitle"></h1>
+    <span id="tools"></span>
+  </header>
+  <div id="saved" class="ok" role="status"></div>
+
+  <h2 data-i18n="setOverlay"></h2>
+  <label class="line"><input type="checkbox" id="overlay" /> <span data-i18n="setOverlayOn"></span></label>
+
+  <h2 data-i18n="setTranslate"></h2>
+  <p class="muted" data-i18n="setTranslateHint"></p>
+  <div class="field"><label for="target" data-i18n="exTarget"></label><select id="target"></select></div>
+  <div class="field"><label for="translator" data-i18n="setEngine"></label><select id="translator"></select></div>
+
+  <h2 data-i18n="setVoice"></h2>
+  <p class="muted" data-i18n="setVoiceHint"></p>
+  <div class="field"><label for="voice" data-i18n="setLiveVoice"></label><select id="voice"></select></div>
+  <div class="field"><label for="geminiVoice" data-i18n="setGeminiVoice"></label><select id="geminiVoice"></select></div>
+  <div class="field"><label for="duck" data-i18n="setDuck"></label><input type="range" id="duck" min="0" max="60" step="5" /></div>
+
+  <h2 data-i18n="setKeys"></h2>
+  <p class="muted" data-i18n="setKeysHint"></p>
+  <div id="keys"></div>
+
+  <p class="site"><span data-i18n="productOf"></span> <a href="https://grabber.phuonglib.com" target="_blank" rel="noopener">PHUONGLIB</a></p>
+  <script type="module" src="settings.js"></script>
+</body>
+</html>

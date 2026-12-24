@@ -1,10 +1,12 @@
 import { pullTrack } from './lib/transfer.js';
-import { muxMp4 } from './lib/mux.js';
+import { muxRecording } from './lib/recmux.js';
 import { formatSize, formatTime, safeName } from './lib/media.js';
 import { convert } from './lib/subtitles.js';
 import { getSubText, SubtitleError } from './lib/subfetch.js';
 import { initI18n, t } from './lib/i18n.js';
-import { el, fieldLabel, modePicker, nameField, subsBlock } from './lib/ui.js';
+import { el, extrasBlock, fieldLabel, modePicker, nameField, subsBlock, waitClick } from './lib/ui.js';
+import { createExtras, errText } from './lib/dubjob.js';
+import { getSettings } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const p = new URLSearchParams(location.search);
@@ -55,14 +57,21 @@ async function loadStash() {
 const typeOf = (s) => s.mime.split(';')[0].trim();
 const isAudio = (s) => typeOf(s).startsWith('audio');
 
-// Luồng MP4 của cùng một trình phát (1 hình + 1 tiếng) → một file; còn lại mỗi luồng một file.
+const sizeOf = (list) => list.reduce((a, s) => a + s.bytes, 0);
+
+// Các luồng của cùng một trình phát (1 hình + 1 tiếng) → một file. Trình phát nạp nhiều dữ liệu nhất là video chính;
+// phần còn lại thường là quảng cáo (extra) nên không lưu trừ khi người dùng chọn.
 function outputs(tracks) {
   const groups = new Map();
   for (const s of tracks) groups.set(s.ms, [...(groups.get(s.ms) || []), s]);
-  return [...groups.values()].flatMap((g) => {
-    const ok = g.every((s) => /\/mp4$/.test(typeOf(s)) && s.hasInit) && g.filter(isAudio).length <= 1 && g.filter((s) => !isAudio(s)).length <= 1;
-    return ok ? [{ mux: true, tracks: g }] : g.map((s) => ({ mux: false, tracks: [s] }));
-  });
+  return [...groups.values()]
+    .sort((a, b) => sizeOf(b) - sizeOf(a))
+    .flatMap((g, i) => {
+      const ok = g.every((s) => /\/(mp4|webm)$/.test(typeOf(s)) && s.hasInit) && g.filter(isAudio).length <= 1 && g.filter((s) => !isAudio(s)).length <= 1;
+      const extra = i > 0;
+      const tag = extra ? '-' + (i + 1) : '';
+      return ok ? [{ mux: true, extra, suffix: tag, tracks: g }] : g.map((s, k) => ({ mux: false, extra, suffix: g.length > 1 ? `${tag}.${isAudio(s) ? 'audio' : 'video'}${g.slice(0, k).some((x) => isAudio(x) === isAudio(s)) ? '-' + (k + 1) : ''}` : tag, tracks: [s] }));
+    });
 }
 
 async function subText(s, inline) {
@@ -88,27 +97,35 @@ async function subText(s, inline) {
     // ---- Form đặt tên ----
     const names = $('names');
     const outs = outputs(tracks);
-    const kinds = {};
+    const others = el('details', 'more');
+    others.append(el('summary', '', t('recOthers', { n: outs.filter((o) => o.extra).length })), el('div', 'hint', t('recOthersHint')));
     const fields = outs.map((o) => {
-      const kind = o.tracks.every(isAudio) ? 'audio' : 'video';
-      kinds[kind] = (kinds[kind] || 0) + 1;
-      const suffix = outs.length === 1 ? '' : '.' + kind + (kinds[kind] > 1 ? '-' + kinds[kind] : '');
-      const size = formatSize(o.tracks.reduce((a, s) => a + s.bytes, 0));
-      names.append(fieldLabel(t('trackName', { mime: [...new Set(o.tracks.map(typeOf))].join(' + '), size })));
-      const f = nameField(BASE + suffix, extOf((o.tracks.find((s) => !isAudio(s)) || o.tracks[0]).mime));
-      names.append(f.el);
-      const r = { o, f, suffix, touched: false };
+      const { suffix } = o;
+      const audio = o.tracks.every(isAudio);
+      const label = `${t(audio ? 'fAudioName' : 'fVideoName')} · ${formatSize(sizeOf(o.tracks))}`;
+      const f = nameField(BASE + suffix, o.mux ? (audio ? 'm4a' : 'mp4') : extOf(o.tracks[0].mime));
+      let pick = null;
+      if (o.extra) {
+        const l = el('label', 'subhead');
+        pick = el('input');
+        pick.type = 'checkbox';
+        l.append(pick, document.createTextNode(label));
+        others.append(l, f.el);
+      } else names.append(fieldLabel(label), f.el);
+      const r = { o, f, suffix, touched: false, wanted: () => !pick || pick.checked };
       f.input.addEventListener('input', () => (r.touched = true));
       return r;
     });
+    if (outs.some((o) => o.extra)) names.append(others);
     // Đổi tên luồng video chính → các tên còn lại (chưa sửa tay) đổi theo.
-    const lead = fields.find((r) => r.suffix === '' || r.suffix === '.video') || fields[0];
+    const lead = fields.find((r) => !r.o.extra && !r.o.tracks.every(isAudio)) || fields[0];
     const leadBase = () => {
       const v = lead.f.value();
       return lead.suffix && v.endsWith(lead.suffix) ? v.slice(0, -lead.suffix.length) : v;
     };
     let block = null;
     let mode = null;
+    let more = null;
     if (subs.length) {
       block = subsBlock(
         subs.map((s) => ({ ...s, convertible: true })),
@@ -117,6 +134,8 @@ async function subText(s, inline) {
       mode = modePicker(['both', 'video'], (m) => block.el.classList.toggle('off', m === 'video'));
       $('modeBox').append(mode.el);
       $('subsBox').append(block.el, el('div', 'hint', t('nameHint')));
+      more = extrasBlock({ settings: await getSettings(), canDub: outs[0].mux, preset: p.has('to') ? { dub: true, to: p.get('to') } : null });
+      $('subsBox').append(more.el);
     }
     lead.f.input.addEventListener('input', () => {
       const b = leadBase();
@@ -131,22 +150,52 @@ async function subText(s, inline) {
     $('save').disabled = true;
     $('form').classList.add('off');
 
+    // ---- Dịch phụ đề (trước, khi link còn hạn) ----
+    const step = (msg, f) => {
+      $('status').textContent = msg;
+      $('bar').style.width = Math.round(f * 100) + '%';
+    };
+    const extras = createExtras({
+      subs,
+      extras: more?.value() || {},
+      base: leadBase,
+      fmt: block?.format(),
+      textOf: (s) => subText(s, inline),
+      save: async (blob, name) => {
+        await save(blob, name);
+        log(t('savedTo', { name, size: formatSize(blob.size) }), 'ok');
+      },
+      log,
+      step,
+      needClick: () => waitClick($('names').parentElement.parentElement, t('packButton')),
+    });
+    const guard = async (job) => {
+      try {
+        await job();
+      } catch (e) {
+        console.warn(e);
+        log(t('extraErr', { msg: errText(e) }), 'err');
+      }
+    };
+    await guard(() => extras.prepare());
+
     // ---- Chuyển & lưu ----
-    const total = tracks.reduce((a, s) => a + s.bytes, 0);
+    const chosen = fields.filter((r) => r.wanted());
+    const total = sizeOf(chosen.flatMap((r) => r.o.tracks));
     let before = 0;
+    let toDub = null;
     const files = [];
     const store = async (blob, name, kind) => {
       await save(blob, name);
       files.push({ name, kind });
       log(t('savedTo', { name, size: formatSize(blob.size) }), 'ok');
     };
-    for (const { o, f } of fields) {
+    for (const { o, f } of chosen) {
       const pulled = [];
       for (const s of o.tracks) {
-        log(t('transferring', { mime: typeOf(s), size: formatSize(s.bytes) }));
         const res = await pullTrack(call, s.id, (done) => {
           $('bar').style.width = Math.round(((before + done) / total) * 100) + '%';
-          $('status').textContent = `${formatSize(before + done)} / ${formatSize(total)}`;
+          $('status').textContent = `${t('recReading')} ${formatSize(before + done)} / ${formatSize(total)}`;
         });
         before += s.bytes;
         if (res) pulled.push(res);
@@ -155,14 +204,17 @@ async function subText(s, inline) {
         try {
           const streams = [];
           for (const { blob, info } of pulled) streams.push({ data: new Uint8Array(await blob.arrayBuffer()), chunks: info.chunks });
-          const out = muxMp4(streams);
+          const out = await muxRecording(streams, (k) => step(t('recJoining'), k));
           const video = out.kinds.includes('video');
-          await store(new Blob(out.parts, { type: video ? 'video/mp4' : 'audio/mp4' }), `${f.value()}.${video ? 'mp4' : 'm4a'}`, 'merged');
+          const file = new Blob(out.parts, { type: video ? 'video/mp4' : 'audio/mp4' });
+          await store(file, `${f.value()}.${video ? 'mp4' : 'm4a'}`, 'merged');
+          if (video && !o.extra) toDub = { file, start: out.start };
           // Nói rõ đoạn nào bị thiếu thay vì để người dùng tự phát hiện.
           const gaps = [...out.gaps];
-          if (st.video && isFinite(st.video.d) && st.video.d - out.end > 3) gaps.push([out.end, st.video.d]);
+          if (!o.extra && st.video && isFinite(st.video.d) && st.video.d - out.end > 3) gaps.push([out.end, st.video.d]);
           if (gaps.length) log(t('recGaps', { list: gaps.map(([a, b]) => `${formatTime(a)}–${formatTime(b)}`).join(', ') }), 'err');
           if (!out.kinds.includes('audio')) log(t('noAudioTrack'), 'err');
+          if (/^(vp0|av01)/.test(out.codec)) log(t('recCodec'));
           continue;
         } catch (e) {
           console.warn('mux', e);
@@ -175,6 +227,7 @@ async function subText(s, inline) {
         if (!res.info.hasInit) log(t('noInit'), 'err');
       }
     }
+    if (toDub) await guard(() => extras.dub(toDub.file, toDub.start));
     if (block && mode.value() !== 'video') {
       const fmt = block.format();
       for (const { sub, name } of block.picker.selected()) {

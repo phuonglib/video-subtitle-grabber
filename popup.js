@@ -6,12 +6,16 @@ import { mvhdDuration } from './lib/mp4.js';
 import { ytdlpCommand } from './lib/cli.js';
 import { allowReferer } from './lib/net.js';
 import { initI18n, langSelect, t } from './lib/i18n.js';
-import { el, fieldLabel, isConvertibleFormat, modePicker, nameField, subsBlock } from './lib/ui.js';
+import { el, extrasBlock, fieldLabel, isConvertibleFormat, modePicker, nameField, subsBlock } from './lib/ui.js';
+import { getSettings } from './lib/settings.js';
+import { initDub, renderDub } from './popup-dub.js';
+import { otherVideo } from './lib/nav.js';
 import { dirOf, groupHls, groupSubs, stripQuery } from './lib/group.js';
 
 const $ = (id) => document.getElementById(id);
 let tab;
 let pageTitle = '';
+let settings = null;
 
 function toast(msg) {
   const tt = $('toast');
@@ -214,9 +218,8 @@ async function saveSubtitle(s, name, fmt) {
 }
 
 // Phụ đề dạng văn bản (VTT/SRT) chuyển sang trang khác qua storage.session.
-function portableSubs() {
-  return pageSubs.filter((s) => s.convertible).map(({ label, lang, url, vtt, segs, frameId }) => ({ label, lang, url, vtt, segs, frameId }));
-}
+const portable = (subs) => subs.map(({ label, lang, url, vtt, segs, frameId }) => ({ label, lang, url, vtt, segs, frameId }));
+const portableSubs = () => portable(pageSubs.filter((s) => s.convertible));
 
 async function stash(data) {
   const key = 'pl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -260,10 +263,33 @@ function openSaveDialog({ media, subs }) {
     body.append(el('div', 'hint', t('noSubsFound')));
   }
 
+  const canTranslate = subs.filter((s) => s.convertible);
+  const more = canTranslate.length ? extrasBlock({ settings, canDub: media?.kind === 'video' }) : null;
+  if (more) body.append(more.el);
+
   const ok = $('dlgOk');
   const cancel = $('dlgCancel');
   const close = () => dlg.close();
   ok.onclick = async () => {
+    const extras = more?.value();
+    if (extras?.translate || extras?.dub) {
+      const fmt = block.format();
+      const picked = mode?.value() === 'video' ? [] : block.picker.selected();
+      const urls = canTranslate.flatMap((s) => s.segs || [s.url]);
+      const key = await stash({
+        media: media && { url: media.url, name: `${vf.value()}.${media.ext}` },
+        ref: tab.url,
+        tab: tab.id,
+        base: vf?.value() || base,
+        subs: portable(canTranslate),
+        save: picked.filter((x) => x.sub.convertible).map(({ sub, name }) => ({ sub: portable([sub])[0], name, fmt })),
+        fmt,
+        extras,
+        inline: Object.fromEntries(urls.filter((u) => inlineTexts[u] !== undefined).map((u) => [u, inlineTexts[u]])),
+      });
+      chrome.tabs.create({ url: chrome.runtime.getURL('filesave.html') + '?key=' + key, index: tab.index + 1 });
+      return close();
+    }
     const jobs = [];
     const names = [];
     if (media) {
@@ -425,6 +451,22 @@ function note(text, cls) {
   $('videos').prepend(d);
 }
 
+async function checkUpdate() {
+  // Popup luôn đọc file mới trên đĩa, còn phần chạy nền vẫn là bản cũ cho tới khi extension được tải lại.
+  const disk = await fetch('manifest.json').then((r) => r.json()).catch(() => null);
+  if (!disk || disk.version === chrome.runtime.getManifest().version) return;
+  document.getElementById('updateWarn')?.remove();
+  const w = el('div', 'warn', t('updateReady', { v: disk.version }) + ' ');
+  w.id = 'updateWarn';
+  const b = btn(t('updateNow'), async () => {
+    await chrome.storage.local.set({ reloadTab: tab.id });
+    chrome.runtime.reload();
+  }, true);
+  b.style.marginTop = '8px';
+  w.append(el('br'), b);
+  $('tabs').before(w);
+}
+
 // Nếu người dùng giới hạn "Truy cập trang web" (Khi nhấp / Trên trang cụ thể),
 // script không tự chạy khi trang tải → không ghi được từ đầu.
 async function checkSiteAccess() {
@@ -460,15 +502,16 @@ function recorderCard(container, frame, base) {
   const bStart = btn(t('recStart'), async () => {
     const st = await vdCall(frameId, 'status');
     // Thiếu dữ liệu đầu video → tải lại trang rồi ghi (chỉ khi script được phép tự chạy lúc trang tải).
-    if (!st?.complete && !$('accessWarn')) {
-      bStart.disabled = true;
+    const stay = !!$('accessWarn');
+    const reload = !st?.complete && !stay;
+    bStart.disabled = true;
+    if (reload) {
       stopPolls();
       ui.meta.textContent = t('recReload');
-      const ok = await chrome.runtime.sendMessage({ type: 'recordAfterReload', tabId: tab.id, origin: frame.origin, rate: +rate.value }).catch(() => false);
-      if (!ok) toast(t('noData'));
-      return render();
     }
-    await vdCall(frameId, 'startRecording', [+rate.value, true]);
+    const r = await chrome.runtime.sendMessage({ type: 'record', tabId: tab.id, frameId, origin: frame.origin, rate: +rate.value, stay }).catch(() => null);
+    if (!r?.started) toast(r?.error || t('noData'));
+    if (reload) return render();
     refresh();
   }, true);
   const bStop = btn(t('recStop'), async () => {
@@ -506,8 +549,7 @@ function recorderCard(container, frame, base) {
       (st.recording ? t('recording') : '') +
       tracks +
       (bytes ? t('recorded', { s: formatSize(bytes) }) : '') +
-      (pct !== null ? t('played', { p: pct }) : '') +
-      (st.video?.ended && st.recording ? t('endedHint') : '');
+      (pct !== null ? t('played', { p: pct }) : '');
     ui.tag.textContent = st.recording ? 'REC' : 'MSE';
     bStart.disabled = st.recording;
     bStop.disabled = !st.recording && !bytes;
@@ -614,7 +656,7 @@ async function render() {
   // ---- Phụ đề: 1 phụ đề / ngôn ngữ cho video đang phát, phần còn lại thu gọn ----
   const rawSubs = [];
   for (const it of items.values()) {
-    if (it.kind !== 'subtitle') continue;
+    if (it.kind !== 'subtitle' || otherVideo(it.url, tab.url)) continue;
     const fmt = (it.format || '').toLowerCase();
     rawSubs.push({
       label: [it.label, it.lang].filter(Boolean).join(' · '),
@@ -766,17 +808,40 @@ async function render() {
   $('empty').hidden = !!(nVideo || primarySubs.length || otherSubs.length || blobVideos);
 }
 
+function showTab(id, keep = true) {
+  for (const x of ['tabGet', 'tabDub']) {
+    $(x).setAttribute('aria-selected', x === id);
+    $(x).tabIndex = x === id ? 0 : -1;
+    $($(x).getAttribute('aria-controls')).hidden = x !== id;
+  }
+  if (keep) chrome.storage.local.set({ popupTab: id });
+  return $(id);
+}
+
 (async () => {
   await initI18n();
   $('tools').prepend(
     langSelect(() => {
       if ($('dlg').open) $('dlg').close();
       checkSiteAccess();
+      checkUpdate();
       render();
+      renderDub();
     })
   );
+  settings = await getSettings();
+  $('settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $('rescan').addEventListener('click', render);
+  $('version').textContent = 'v' + chrome.runtime.getManifest().version;
+  $('tabs').addEventListener('click', (e) => e.target.role === 'tab' && showTab(e.target.id));
+  $('tabs').addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    showTab(e.target.id === 'tabGet' ? 'tabDub' : 'tabGet').focus();
+  });
+  showTab((await chrome.storage.local.get('popupTab')).popupTab === 'tabDub' ? 'tabDub' : 'tabGet', false);
+  checkUpdate();
+  initDub(tab).then((s) => s?.on && showTab('tabDub', false));
   checkSiteAccess();
   await render();
   // Lần quét thứ 2: các textTrack vừa được bật "hidden" sẽ có cue.

@@ -5,7 +5,9 @@
 <h1 align="center">Video & Subtitle Grabber</h1>
 
 <p align="center">
-  Extension Chrome (Manifest V3) phát hiện video đang phát trên trang và lưu cùng phụ đề.
+  Extension Chrome (Manifest V3) phát hiện video đang phát trên trang, lưu cùng phụ đề, dịch và lồng tiếng sang ngôn ngữ của bạn.
+  <br>
+  <a href="https://grabber.phuonglib.com"><b>grabber.phuonglib.com</b></a>
   <br>
   Tiếng Việt · <a href="README.md">English</a>
 </p>
@@ -21,7 +23,12 @@
 - **Sửa tên trước khi lưu:** bạn sửa được tên file video và tên từng file phụ đề. Phụ đề đặt theo tên video (`bai-1.vi.srt`) để VLC hoặc IINA tự nhận.
 - **Mặc định tải video kèm phụ đề:** chọn *Chỉ video* hoặc *Chỉ phụ đề* khi chỉ cần một loại.
 - **Trang tải HLS:** chọn chất lượng và audio riêng, tải song song các đoạn, ghép thành `.ts` hoặc `.mp4`, chuyển phụ đề sang SRT hoặc VTT.
-- **Ghi luồng MediaSource:** phương án dự phòng cho player phát qua `blob:` mà không có link tải. Extension chép lại dữ liệu player nạp vào trong lúc video chạy.
+- **Ghi luồng MediaSource:** phương án dự phòng cho player phát qua `blob:` mà không có link tải. Extension chép lại dữ liệu player nạp vào trong lúc video chạy, rồi lưu hình và tiếng thành một file MP4 (tiếng WebM/Opus như trên YouTube được đổi sang AAC). Khi video không tải thẳng được, nút trên video sẽ đề nghị ghi lại.
+- **Nút trên mỗi video:** một nút Grabber nhỏ nằm ngay trên video, bấm một lần là tải video đó, không cần mở popup. Có thể tắt nút trong phần cài đặt.
+- **Dịch phụ đề:** lưu phụ đề bằng ngôn ngữ khác, ví dụ phụ đề tiếng Việt cho video tiếng Anh.
+- **Lồng tiếng khi xem:** nghe video bằng ngôn ngữ khác, tiếng gốc được giảm nhỏ bên dưới.
+- **Tab Lồng tiếng trong popup:** chọn ngôn ngữ, bộ dịch, giọng đọc và âm lượng tiếng gốc, bật hoặc tắt lồng tiếng và theo dõi câu đang đọc.
+- **Tải kèm lồng tiếng:** lưu thêm một file MP4 có giọng lồng tiếng. Tiếng gốc vẫn nằm trong file ở track thứ hai.
 - **Giao diện 2 ngôn ngữ:** Tiếng Việt và English. Font Google Sans được đóng gói sẵn nên chạy được offline.
 
 ## Cài đặt
@@ -44,19 +51,33 @@
 | HLS (`.m3u8`) | **Tải xuống…** mở trang tải: chọn chất lượng, audio và tên file, rồi bấm **Bắt đầu tải**. Giữ tab đó mở cho tới khi tải xong. |
 | Phụ đề | **Tải xuống…** cho phép sửa tên và chọn định dạng. |
 | DASH (`.mpd`) | Bấm **Copy lệnh yt-dlp** rồi chạy trong Terminal. |
-| Ghi luồng MSE | Chọn tốc độ, bấm **● Ghi từ đầu**, để video chạy hết (không tua), rồi bấm **■ Dừng & lưu…**. |
+| Ghi luồng MSE | Chọn tốc độ, bấm **● Ghi từ đầu**, rồi để video chạy hết (không tua). Hết video, extension tự dừng và mở trang lưu. Muốn dừng sớm, bấm **■ Dừng & lưu…**. |
 
-Hình và tiếng dạng MP4 được tự động ghép thành một file. Định dạng khác (WebM, TS) ra 2 file riêng, ghép lại bằng [ffmpeg](https://ffmpeg.org/):
+Bản ghi được lưu thành một file MP4. Nếu trang có phát quảng cáo hoặc video xem trước, chúng nằm ở mục riêng và chỉ được lưu khi bạn chọn. Chỉ khi hai luồng không ghép được (codec hiếm) mới ra file riêng, ghép lại bằng [ffmpeg](https://ffmpeg.org/):
 
 ```bash
 ffmpeg -i ten.video.mp4 -i ten.audio.m4a -c copy ten.mp4
 ```
 
+## Dịch, lồng tiếng và API key
+
+Dịch và lồng tiếng dựa trên phụ đề có sẵn của video. Video không có phụ đề thì không lồng tiếng được, vì extension không tự nhận dạng giọng nói. Trên YouTube, hãy bật CC trước để trình phát nạp phụ đề.
+
+| Tính năng | Không cần key | Có API key của bạn |
+|---|---|---|
+| Dịch phụ đề | Bộ dịch có sẵn của Chrome (Chrome 138+ trên máy tính; lồng tiếng trên trang cần trang `https`). Bộ dịch chạy ngay trên máy và tải gói ngôn ngữ ở lần đầu. | Gemini, OpenAI hoặc Anthropic |
+| Lồng tiếng khi xem | Giọng đọc cài trên máy. Nếu chưa có giọng cho ngôn ngữ đó, hãy cài thêm trong cài đặt hệ thống. | Giọng Gemini |
+| Tải kèm lồng tiếng | Không dùng được: trình duyệt không cho extension lưu giọng hệ thống thành file. | Giọng Gemini (bắt buộc) |
+
+Nhập key ở **⚙ Cài đặt**. Key chỉ lưu trong trình duyệt này và chỉ gửi tới đúng nhà cung cấp của nó. Nhà cung cấp có thể tính phí theo mức dùng.
+
+**Riêng tư:** khi dùng bộ dịch của Chrome và giọng chạy trên máy, chữ phụ đề không rời khỏi máy bạn. Một số giọng của trình duyệt là giọng trực tuyến và sẽ gửi chữ tới nhà cung cấp giọng đó. Khi bạn chọn dịch bằng AI hoặc giọng Gemini, chữ phụ đề được gửi tới nhà cung cấp đó. Bản thân video không bao giờ được gửi đi.
+
 Phần giải thích cấu trúc code nằm trong [README tiếng Anh](README.md#how-it-works).
 
 ## Giới hạn (cố ý)
 
-- **Không phá DRM và không giải mã.** Luồng có Widevine, PlayReady, FairPlay, hoặc HLS mã hóa AES-128/SAMPLE-AES sẽ được báo là không hỗ trợ. Pull request thêm tính năng gỡ DRM hoặc giải mã sẽ không được chấp nhận.
+- **Không phá DRM và không giải mã.** Luồng có Widevine, PlayReady, FairPlay hoặc HLS SAMPLE-AES sẽ được báo là không hỗ trợ. HLS mã hóa AES-128 không được tải hay giải mã; bạn chỉ có thể ghi lại phần mà chính trình phát của trang nạp khi phát. Chỉ dùng cho nội dung bạn có quyền lưu. Pull request thêm tính năng gỡ DRM hoặc giải mã sẽ không được chấp nhận.
 - Link đoạn video có chữ ký dùng một lần (hết hạn ngay khi player dùng xong) không tải lại được. Extension không phân tích ngược cơ chế token của trang.
 - YouTube tách video/audio và thay chữ ký URL liên tục, nên hãy dùng [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 - Luồng HLS được ghép trong RAM, nên video rất dài (hơn khoảng 2 GB) có thể làm tab hết bộ nhớ.

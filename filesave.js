@@ -1,61 +1,78 @@
-// Tải file video bằng chính extension (kèm Referer/cookie như trình phát) khi trình tải của Chrome bị máy chủ từ chối.
-import { allowReferer, HttpError } from './lib/net.js';
+// Trang tự tải file: khi máy chủ từ chối trình tải của Chrome, hoặc khi cần dịch phụ đề / lồng tiếng.
+// ?src&name&ref  → tải một file.   ?key → công việc do popup hoặc nút trên video gửi qua storage.session:
+// { media: { url, name } | null, ref, tab, base, subs, save: [{ sub, name, fmt }], fmt, extras, inline }
+import { fetchFile, saveBlob } from './lib/fetchfile.js';
 import { formatSize } from './lib/media.js';
 import { initI18n, t } from './lib/i18n.js';
+import { convert } from './lib/subtitles.js';
+import { getSubText, SubtitleError } from './lib/subfetch.js';
+import { createExtras, errText } from './lib/dubjob.js';
+import { el, waitClick } from './lib/ui.js';
 
 const $ = (id) => document.getElementById(id);
 const p = new URLSearchParams(location.search);
-const url = p.get('src');
-const name = p.get('name') || 'video.mp4';
-const STEP = 8 * 1024 * 1024;
 const ctl = new AbortController();
+const { signal } = ctl;
+const log = (msg, cls = 'ok') => $('log').append(el('div', cls, msg));
+const step = (msg, f) => {
+  $('status').textContent = msg;
+  $('bar').style.width = Math.round(f * 100) + '%';
+};
+const save = async (blob, name) => {
+  await saveBlob(blob, name);
+  log(t('savedTo', { name, size: formatSize(blob.size) }));
+};
 
-async function part(start) {
-  for (let i = 0; ; i++) {
-    try {
-      const r = await fetch(url, { credentials: 'include', signal: ctl.signal, headers: { Range: `bytes=${start}-${start + STEP - 1}` } });
-      if (!r.ok) throw new HttpError(r.status, url);
-      const type = (r.headers.get('content-type') || '').split(';')[0];
-      if (/^text\/html/.test(type)) throw new Error(t('notVideo'));
-      const buf = await r.arrayBuffer();
-      const total = r.status === 206 ? +(r.headers.get('content-range') || '').match(/\/(\d+)/)?.[1] || 0 : buf.byteLength;
-      return { buf, total, type, whole: r.status === 200 };
-    } catch (e) {
-      if (ctl.signal.aborted || i >= 3 || (e instanceof HttpError && e.status < 500 && e.status !== 429)) throw e;
-      await new Promise((r) => setTimeout(r, 800 * 2 ** i));
-    }
-  }
+async function loadJob() {
+  const key = p.get('key');
+  if (!key) return { media: { url: p.get('src'), name: p.get('name') || 'video.mp4' }, ref: p.get('ref') || '', subs: [], save: [], extras: {} };
+  const r = await chrome.storage.session.get(key);
+  if (!r[key]) throw new Error(t('jobGone'));
+  // Giữ lại để bấm F5 vẫn chạy được; trình duyệt tự xóa khi đóng.
+  return r[key];
 }
 
 (async () => {
   await initI18n();
-  document.title = name;
-  $('title').textContent = name;
   $('stop').onclick = () => ctl.abort();
+  let failed = 0;
+  const guard = async (job) => {
+    try {
+      await job();
+    } catch (e) {
+      if (signal.aborted) throw e;
+      console.warn(e);
+      failed++;
+      log(t('error', { msg: errText(e) }), 'err');
+    }
+  };
   try {
-    await allowReferer(url, p.get('ref') || '');
-    const parts = [];
-    let got = 0, total = 0, type = 'video/mp4';
-    do {
-      const r = await part(got);
-      parts.push(new Blob([r.buf])); // Blob lớn được Chrome chuyển ra đĩa
-      got += r.buf.byteLength;
-      total = r.total || total;
-      type = r.type || type;
-      if (r.whole || !r.buf.byteLength) break;
-      $('bar').style.width = total ? Math.round((got / total) * 100) + '%' : '50%';
-      $('status').textContent = `${formatSize(got)}${total ? ' / ' + formatSize(total) : ''}`;
-    } while (!total || got < total);
-    if (total && got !== total) throw new Error(t('missingData', { got, want: total }));
-    const blobUrl = URL.createObjectURL(new Blob(parts, { type }));
-    await new Promise((res, rej) =>
-      chrome.downloads.download({ url: blobUrl, filename: name, saveAs: false }, () => (chrome.runtime.lastError ? rej(new Error(chrome.runtime.lastError.message)) : res()))
-    );
-    $('bar').style.width = '100%';
-    $('status').textContent = t('done');
-    $('log').textContent = t('savedTo', { name, size: formatSize(got) });
+    const job = await loadJob();
+    const title = job.media?.name || job.base;
+    document.title = title;
+    $('title').textContent = title;
+    const textOf = async (s) => {
+      if (s.vtt !== undefined) return s.vtt;
+      const opt = { inline: job.inline || {}, tabId: job.tab, frameId: s.frameId, ref: job.ref, signal };
+      if (!s.segs) return getSubText(s.url, opt);
+      const text = (await Promise.all(s.segs.map((u) => getSubText(u, { ...opt, segment: true })))).join('\n\n');
+      if (!text.includes('-->')) throw new SubtitleError('empty');
+      return text;
+    };
+    const extras = createExtras({ subs: job.subs, extras: job.extras, base: () => job.base, fmt: job.fmt, textOf, save, log, step, signal, needClick: () => waitClick($('ask'), t('packButton')) });
+    for (const s of job.save) await guard(async () => save(new Blob([convert(await textOf(s.sub), s.fmt)], { type: 'text/plain' }), `${s.name}.${s.fmt}`));
+    await guard(() => extras.prepare());
+    if (job.media) {
+      const blob = await fetchFile(job.media.url, job.ref, {
+        signal,
+        onProgress: (got, total) => step(`${formatSize(got)}${total ? ' / ' + formatSize(total) : ''}`, total ? got / total : 0.5),
+      });
+      await save(blob, job.media.name);
+      await guard(() => extras.dub(blob));
+    }
+    step(t(failed ? 'errStatus' : 'done'), 1);
   } catch (e) {
-    $('status').textContent = ctl.signal.aborted ? t('stoppedLog') : t('error', { msg: e.message });
+    $('status').textContent = signal.aborted ? t('stoppedLog') : t('error', { msg: errText(e) });
   }
   $('stop').disabled = true;
 })();

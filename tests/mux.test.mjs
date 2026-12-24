@@ -63,4 +63,26 @@ near(muxMp4([off]).start - muxMp4([stream(V.init, V.segs[0])]).start, 100, 0.01)
 // 6) Dữ liệu không ghép được → MuxError để nơi gọi lưu file riêng.
 assert.throws(() => muxMp4([{ data: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0]) }]), MuxError);
 assert.throws(() => muxMp4([stream(V.init, ...V.segs), stream(V.init, ...V.segs)]), MuxError);
+
+// 7) WebM (tiếng/hình của YouTube…): nạp theo mẩu cắt bất kỳ, một mẩu bị mất, trộn với hình MP4.
+const webm = (n) => new Uint8Array(fs.readFileSync(new URL(`./fixtures/${n}.webm`, import.meta.url)));
+const pieces = (u8, n) => stream(...Array.from({ length: Math.ceil(u8.length / n) }, (_, i) => u8.subarray(i * n, (i + 1) * n)));
+const mixed = muxMp4([stream(V.init, ...V.segs), pieces(webm('audio'), 777)]);
+assert.deepEqual(mixed.kinds, ['video', 'audio']);
+assert.deepEqual(mixed.gaps, []);
+near(mixed.end, 6, 0.3);
+const both = muxMp4([pieces(webm('video'), 1000), pieces(webm('audio'), 777)]);
+near(both.end, 6, 0.1);
+assert.ok(Buffer.from(flat(both)).includes('vp09') && Buffer.from(flat(both)).includes('dOps'));
+const lost = webm('audio');
+const cl = [];
+for (let i = 0; i + 4 < lost.length; i++) if (lost[i] === 0x1f && lost[i + 1] === 0x43 && lost[i + 2] === 0xb6 && lost[i + 3] === 0x75) cl.push(i);
+const hole = muxMp4([stream(lost.subarray(0, cl[1]), lost.subarray(cl[1], cl[2] - 300), lost.subarray(cl[4]))]);
+assert.equal(hole.gaps.length, 1);
+near(hole.end, 6, 0.1);
+const again2 = muxMp4([stream(lost, lost.subarray(cl[1], cl[3]))]);
+assert.equal(again2.size, muxMp4([stream(lost)]).size);
+// Đổi định dạng giữa chừng → không ghép nửa vời.
+assert.throws(() => muxMp4([stream(V.init, V.segs[0], lost)]), MuxError);
+if (process.env.OUT) fs.writeFileSync(process.env.OUT, flat(both));
 console.log('MUX OK');

@@ -5,7 +5,9 @@
 <h1 align="center">Video & Subtitle Grabber</h1>
 
 <p align="center">
-  A Chrome extension (Manifest V3) that detects the video playing on a page and saves it together with its subtitles.
+  A Chrome extension (Manifest V3) that detects the video playing on a page, saves it with its subtitles, and translates or dubs it in your language.
+  <br>
+  <a href="https://grabber.phuonglib.com"><b>grabber.phuonglib.com</b></a>
   <br>
   <a href="README.vi.md">Tiếng Việt</a> · English
 </p>
@@ -21,7 +23,12 @@
 - **Rename before saving**: edit the video file name and each subtitle file name in the download dialog. Subtitles follow the video name (`lesson.en.srt`) so players like VLC/IINA load them automatically.
 - **Video + subtitles by default**: choose *Video only* or *Subtitles only* if you need just one.
 - **HLS downloader**: pick the quality and separate audio track, download segments in parallel, save as `.ts` or `.mp4` (fMP4), and convert subtitles to SRT or WebVTT.
-- **MediaSource recorder**: a fallback for players that stream through `blob:` with no usable link. It copies the data the player appends while the video plays, including what was buffered before you pressed record, and saves picture and sound as one MP4.
+- **MediaSource recorder**: a fallback for players that stream through `blob:` with no usable link. It copies the data the player appends while the video plays, including what was buffered before you pressed record, and saves picture and sound as one MP4 (WebM/Opus sound, as on YouTube, is converted to AAC). When a video has no direct download, the button on the video offers to record it.
+- **Button on every video**: a small Grabber button sits on each video. One click downloads that video, without opening the popup. You can hide it in the settings.
+- **Subtitle translation**: save subtitles in another language, for example Vietnamese subtitles for an English video.
+- **Dubbing while you watch**: hear the video in another language, with the original sound turned down underneath.
+- **Dubbing tab in the popup**: pick the language, translator, voice and original volume, start or stop dubbing, and follow the line being read.
+- **Download with dubbing**: save an extra MP4 with the dubbed voice. The original sound stays in the file as a second audio track.
 - **Bilingual UI**: English / Tiếng Việt, switchable in the popup. Ships the Google Sans font locally, so it works offline.
 
 ## Install (developer mode)
@@ -44,13 +51,27 @@
 | HLS (`.m3u8`) | **Download…** opens the downloader page: pick quality, audio and file names, then **Start download**. Keep that tab open until it finishes. |
 | Subtitle | **Download…** lets you rename it and choose the format. |
 | DASH (`.mpd`) | **Copy yt-dlp command** and run it in a terminal. |
-| MSE recorder | Pick a speed, click **● Record from start**, let the video play to the end without seeking, then click **■ Stop & save…**. |
+| MSE recorder | Pick a speed, click **● Record from start**, and let the video play to the end without seeking. Recording stops and the save page opens by itself. To stop earlier, click **■ Stop & save…**. |
 
-Separate MP4 video and audio streams are merged automatically. Other formats (WebM, TS) are saved as two files, which you can merge with [ffmpeg](https://ffmpeg.org/):
+Recordings are saved as one MP4. If a page also played ads or previews, they are listed separately and left out unless you select them. Only when two streams cannot be joined (rare codecs) do you get separate files, which [ffmpeg](https://ffmpeg.org/) can merge:
 
 ```bash
 ffmpeg -i name.video.mp4 -i name.audio.m4a -c copy name.mp4
 ```
+
+## Translation, dubbing and AI keys
+
+Dubbing and translation read the video's existing subtitles. A video without subtitles cannot be dubbed: the extension does not transcribe speech. On YouTube, turn on CC first so the player loads the captions.
+
+| Feature | Without a key | With your own API key |
+|---|---|---|
+| Translate subtitles | Chrome's built-in translator (desktop Chrome 138+, `https` pages for on-page dubbing). It runs on your computer and downloads a language pack the first time. | Gemini, OpenAI or Anthropic |
+| Dub while watching | A voice installed on your computer. If there is none for the language, install one in the system settings. | Gemini voices |
+| Download with dubbing | Not available: browsers do not let an extension save the system voice to a file. | Gemini voices (required) |
+
+Add keys in **⚙ Settings**. They are stored in this browser only and are sent only to their own provider. The provider may charge you for usage.
+
+**Privacy:** with Chrome's translator and a voice that runs on your computer, subtitle text stays on your computer. Some browser voices are online voices, and those send the text to the voice's provider. When you choose an AI translator or a Gemini voice, the subtitle text is sent to that provider. The video itself is never sent.
 
 ## How it works
 
@@ -59,9 +80,16 @@ ffmpeg -i name.video.mp4 -i name.audio.m4a -c copy name.mp4
 | `background.js` | Service worker. Watches network responses (`webRequest`) and classifies videos, playlists and subtitles by extension and Content-Type. Records the player's request headers per host. |
 | `inject.js` | Runs in the page (MAIN world). Sniffs fetch/XHR bodies, records MediaSource appends, and detects DRM (`setMediaKeys`). |
 | `popup.js` | Scans `<video>`, `<track>` and `textTracks` in every frame, groups the results and renders the UI. |
+| `popup-dub.js` | The Dubbing tab of the popup. It controls the dubbing that runs in the page. |
 | `downloader.js` | HLS downloader: parallel segment download, concatenation, and subtitle merging and conversion. |
 | `saver.js` | Pulls an MSE recording from the page in chunks and saves it. |
-| `lib/mux.js` | Merges fragmented MP4 video and audio into one regular MP4, without re-encoding. |
+| `overlay.js` | The button and panel on each video, and dubbing while you watch. |
+| `filesave.js` | Job page: downloads a file, then translates its subtitles and builds the dubbed copy. |
+| `settings.js`, `lib/settings.js` | Settings page and stored options. |
+| `lib/translate.js`, `lib/ai.js` | Chrome's translator; Gemini, OpenAI and Anthropic requests. |
+| `lib/dub.js`, `lib/dubjob.js`, `lib/dubmux.js` | Dubbing: sentence timing, speech, mixing, and the added audio track. |
+| `lib/ts.js` | Reads H.264/AAC transport streams so HLS downloads can be dubbed. |
+| `lib/mux.js`, `lib/webm.js`, `lib/recmux.js` | Merge fragmented MP4, TS or WebM video and audio into one regular MP4. Video is never re-encoded; Opus sound becomes AAC. |
 | `lib/group.js` | Deduplication: merges playlists, picks the playing video, keeps one subtitle per language. |
 | `lib/hls.js`, `lib/subtitles.js` | HLS playlist parser; VTT/SRT parser and converter. |
 | `lib/net.js` | Replays the player's `Referer`/`Origin` headers through `declarativeNetRequest` session rules. |
@@ -69,7 +97,7 @@ ffmpeg -i name.video.mp4 -i name.audio.m4a -c copy name.mp4
 
 ## Deliberate limitations
 
-- **No DRM circumvention and no decryption.** Streams protected by Widevine, PlayReady or FairPlay, and HLS encrypted with AES-128 or SAMPLE-AES, are reported as unsupported. The extension will not try to break them. Pull requests that add DRM removal or decryption will not be accepted.
+- **No DRM circumvention and no decryption.** Streams protected by Widevine, PlayReady or FairPlay, and SAMPLE-AES HLS, are reported as unsupported. AES-128 HLS is not downloaded or decrypted; you can only record what the page's own player loads while it plays. Use this only for content you have the right to save. The extension will not try to break them. Pull requests that add DRM removal or decryption will not be accepted.
 - Signed or one-time segment URLs that expire as soon as the player uses them cannot be re-downloaded. This extension does not reverse-engineer token schemes.
 - YouTube splits audio and video and rotates URL signatures, so use [yt-dlp](https://github.com/yt-dlp/yt-dlp) instead.
 - HLS segments are assembled in memory, so very long videos (more than about 2 GB) may exhaust the tab's memory.

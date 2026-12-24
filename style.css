@@ -164,3 +164,8 @@ details.more { margin: 8px 0; }
 details.more > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 0; user-select: none; }
 details.more > summary:hover { color: var(--text); }
 details.more > div { margin-top: 4px; }
+
+/* ---- Dịch phụ đề, lồng tiếng ---- */
+.extras { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.extras .frow, .extras .hint { margin: 0; }
+.extras a { color: var(--accent); }

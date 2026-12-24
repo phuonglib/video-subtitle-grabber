@@ -7,10 +7,41 @@
   <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="style.css" />
   <style>
-    body { width: 420px; padding: 12px; min-height: 200px; max-height: 580px; }
+    html { overflow: hidden; }
+    body { width: 420px; padding: 12px; min-height: 200px; max-height: 580px; overflow-y: auto; }
     header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     header .title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
     header .tools { display: flex; gap: 6px; align-items: center; }
+    [role=tablist] { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 0 2px; padding: 3px; background: var(--panel); border-radius: 10px; }
+    [role=tab] { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; border: 0; background: none; border-radius: 8px; font-weight: 600; color: var(--muted); }
+    [role=tab]:hover { color: var(--text); }
+    [role=tab][aria-selected=true] { background: var(--fill); color: var(--fill-text); }
+    #tabDub[data-live]::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    #tabDub[data-live][aria-selected=false]::after { background: var(--ok); }
+    #stage { margin: 10px 0 14px; padding: 14px 16px 16px; border-radius: 12px; background: #0a0b0f; color: #f0f1f3; border: 1px solid #2a2e38; }
+    .stage-top { display: flex; align-items: center; gap: 10px; min-height: 20px; font-size: 12px; font-weight: 600; color: #b0b4bd; }
+    #stage[data-state=live] .stage-top { color: #c4f542; }
+    .wave { display: flex; align-items: center; gap: 3px; height: 18px; }
+    .wave i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform: scaleY(.2); }
+    #stage[data-state=live] .wave i { animation: wave .9s ease-in-out infinite alternate; }
+    .wave i:nth-child(2) { animation-delay: -.35s !important; } .wave i:nth-child(3) { animation-delay: -.7s !important; } .wave i:nth-child(4) { animation-delay: -.15s !important; } .wave i:nth-child(5) { animation-delay: -.55s !important; }
+    @keyframes wave { to { transform: scaleY(1); } }
+    #stageLine { margin: 8px 0 0; min-height: 44px; font-size: 15px; line-height: 1.45; text-wrap: pretty; }
+    #stage[data-state=live] #stageLine { font-size: 16px; font-weight: 500; }
+    #dubForm { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+    .dfield { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+    .dfield select { width: 100%; min-height: 34px; font-size: 13px; color: var(--text); }
+    .dfield.wide { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+    .dfield input { width: 100%; accent-color: var(--accent); }
+    .dub-actions { display: grid; gap: 8px; margin-top: 14px; }
+    .dub-actions button { min-height: 40px; font-weight: 600; }
+    #dubSaveNote { margin: 0; }
+    .link { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; }
+    .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+    footer a { color: var(--accent); font-weight: 600; text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    @media (prefers-reduced-motion: reduce) { #stage .wave i { animation: none !important; transform: scaleY(.6); } }
     #empty { padding: 16px 0; text-align: center; }
     #toast { position: fixed; bottom: 10px; left: 12px; right: 12px; text-align: center; background: var(--text); color: var(--bg); border-radius: 6px; padding: 6px; display: none; z-index: 10; }
     dialog { width: calc(100% - 24px); max-height: calc(100% - 24px); }
@@ -21,10 +52,16 @@
     <img src="icons/icon32.png" alt="" width="20" height="20" style="flex:none" />
     <div class="title" id="pageTitle">…</div>
     <div class="tools" id="tools">
-      <button id="rescan" data-i18n="rescan" data-i18n-title="rescanTitle"></button>
+      <button id="rescan" data-i18n="rescanShort" data-i18n-title="rescanTitle"></button>
+      <button id="settings" data-i18n="settingsIcon" data-i18n-title="settings"></button>
     </div>
   </header>
+  <div role="tablist" id="tabs">
+    <button role="tab" id="tabGet" aria-controls="paneGet" data-i18n="tabGet"></button>
+    <button role="tab" id="tabDub" aria-controls="paneDub" data-i18n="tabDub"></button>
+  </div>
   <div id="drm" class="warn" hidden></div>
+  <main id="paneGet" role="tabpanel" aria-labelledby="tabGet">
   <div id="empty" class="muted" data-i18n-html="emptyHtml" hidden></div>
   <section id="videoSec" hidden>
     <h2 data-i18n="secVideo"></h2>
@@ -34,6 +71,24 @@
     <h2 data-i18n="secSubs"></h2>
     <div id="subs"></div>
   </section>
+  </main>
+  <main id="paneDub" role="tabpanel" aria-labelledby="tabDub" hidden>
+    <div id="stage" data-state="idle">
+      <div class="stage-top"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="stageLabel" role="status"></span></div>
+      <p id="stageLine"></p>
+    </div>
+    <div id="dubForm"></div>
+    <div id="dubWarn" class="warn" hidden></div>
+    <div class="dub-actions">
+      <button id="dubGo" class="primary"></button>
+      <button id="dubSave" data-i18n="ovSaveDub"></button>
+      <p id="dubSaveNote" class="hint"></p>
+    </div>
+  </main>
+  <footer>
+    <span><span data-i18n="productOf"></span> <a href="https://grabber.phuonglib.com" target="_blank" rel="noopener">PHUONGLIB</a></span>
+    <span id="version"></span>
+  </footer>
   <dialog id="dlg">
     <h3 id="dlgTitle"></h3>
     <div id="dlgBody"></div>

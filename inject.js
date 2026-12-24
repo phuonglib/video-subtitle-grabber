@@ -38,11 +38,24 @@
     if (t.startsWith('#EXTM3U')) return 'hls';
     if (t.startsWith('WEBVTT')) return 'subtitle';
     if (/^(<\?xml[^>]*>\s*)?<MPD[\s>]/.test(t)) return 'dash';
+    if (/^\{\s*"wireMagic"\s*:\s*"pb3"/.test(t)) return 'subtitle'; // phụ đề YouTube mà trình phát đã nạp
     if (/^1\r?\n\d\d:\d\d:\d\d,\d{3} --> /.test(t)) return 'subtitle';
     return null;
   }
+  // Phụ đề JSON của YouTube → WebVTT.
+  function json3ToVtt(text) {
+    const at = (ms) => new Date(ms).toISOString().slice(11, 23);
+    const list = [];
+    for (const e of JSON.parse(text).events || []) {
+      const s = (e.segs || []).map((x) => x.utf8 || '').join('').trim();
+      if (s) list.push({ a: e.tStartMs || 0, b: (e.tStartMs || 0) + (e.dDurationMs || 2000), s });
+    }
+    // Phụ đề tự động chạy cuộn, dòng sau chồng lên dòng trước → cắt cho khỏi chồng.
+    return 'WEBVTT\n\n' + list.map((c, i) => `${at(c.a)} --> ${at(list[i + 1] ? Math.min(c.b, Math.max(c.a + 1, list[i + 1].a)) : c.b)}\n${c.s}\n`).join('\n');
+  }
   function record(url, kind, text) {
     if (!url) return;
+    if (kind === 'subtitle' && text.trimStart().startsWith('{')) text = json3ToVtt(text);
     // Player tải lại cùng URL (đổi bài, mở lại) → cập nhật thời điểm và nội dung mới nhất.
     const old = S.found.findIndex((f) => f.url === url);
     if (old >= 0) S.found.splice(old, 1);
@@ -212,6 +225,7 @@
         } catch (_) {}
         if (rec) {
           try {
+            if (S.recording && moved()) endRecording(); // dữ liệu này đã là của video sau
             const u8 = u8Of(data);
             if (u8) {
               rec.appends++;
@@ -239,6 +253,53 @@
     return best;
   }
 
+  // ---- Tự dừng khi hết video, trước khi trang chuyển sang video khác ----
+  const YT = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+  const AD_MAX = 90; // giây: video dài hơn chắc không phải quảng cáo
+  const pageKey = () => location.pathname + '|' + (new URLSearchParams(location.search).get('v') || '');
+  const moved = () => !!S.page && S.page !== pageKey();
+  const inAd = () => YT && !!document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
+  let watched = null;
+  let ticker = 0;
+  let endedAt = 0;
+  function endRecording() {
+    S.moved = moved();
+    S.finished = true;
+    if (!S.moved) watched?.pause(); // chặn tự chuyển bài
+    S.stopRecording();
+  }
+  function onTime() {
+    const v = watched;
+    if (!S.recording || !v) return;
+    if (moved()) return endRecording();
+    S.title = document.title;
+    // YouTube chuyển bài ngay khi hết → dừng sát cuối, khi trình phát đã nạp đủ tới hết video.
+    if (YT && !inAd() && isFinite(v.duration) && v.duration > 0 && !v.seeking && v.duration - v.currentTime < 0.5 * v.playbackRate) {
+      const b = v.buffered;
+      if (b.length && b.end(b.length - 1) >= v.duration - 0.5) endRecording();
+    }
+  }
+  function onEnded() {
+    if (!S.recording || !watched || inAd()) return;
+    endedAt = Date.now();
+    if (YT || watched.duration >= AD_MAX) endRecording();
+  }
+  function follow(v) {
+    if (v === watched) return;
+    watched?.removeEventListener('timeupdate', onTime);
+    watched?.removeEventListener('ended', onEnded);
+    watched = v;
+    v?.addEventListener('timeupdate', onTime);
+    v?.addEventListener('ended', onEnded);
+  }
+  function tick() {
+    if (!S.recording) return clearInterval(ticker);
+    if (!watched?.isConnected) follow(mainVideo());
+    onTime();
+    // Video ngắn có thể là quảng cáo: chỉ coi là hết khi không có gì phát tiếp sau vài giây.
+    if (S.recording && watched?.ended && !inAd() && endedAt && Date.now() - endedAt >= 3000) endRecording();
+  }
+
   S.startRecording = (rate = 1, fromStart = true) => {
     // Bắt đầu bằng phần player đã nạp sẵn (và bản ghi trước của cùng video, nếu có).
     // Dữ liệu trùng thời điểm được lib/mux.js loại bỏ khi ghép.
@@ -250,18 +311,24 @@
       r.bytes = r.chunks.reduce((a, c) => a + c.u8.byteLength, 0);
       r.lastInit = r.chunks.length ? r.lastInit || r.preInit : null;
     }
-    S.recording = true;
+    Object.assign(S, { recording: true, finished: false, moved: false, page: pageKey(), title: document.title });
+    endedAt = 0;
     const v = mainVideo();
+    follow(v);
+    clearInterval(ticker);
+    ticker = setInterval(tick, 500);
     if (v) {
       if (fromStart) v.currentTime = 0;
+      v.defaultPlaybackRate = rate; // giữ tốc độ khi trình phát đổi nguồn (hết quảng cáo)
       v.playbackRate = rate;
       v.play().catch(() => {});
     }
   };
   S.stopRecording = () => {
     S.recording = false;
+    clearInterval(ticker);
     const v = mainVideo();
-    if (v) v.playbackRate = 1;
+    if (v) v.defaultPlaybackRate = v.playbackRate = 1;
   };
   S.clear = () => { for (const r of S.sbs) { r.chunks = []; r.bytes = 0; r.lastInit = null; } };
   // SourceBuffer còn gắn với MediaSource đang mở (player tạo lại MediaSource khi đổi video/chất lượng).
@@ -277,6 +344,9 @@
     const v = mainVideo();
     return {
       recording: S.recording,
+      finished: !!S.finished, // tự dừng vì hết video
+      moved: !!S.moved, // trang đã sang video khác
+      title: S.title || '',
       drm: S.drm,
       late: S.late,
       // Có đủ mọi dữ liệu player đã nạp từ đầu? (script cũ còn trong trang không có trường này)

@@ -5,7 +5,9 @@ import { convert } from './lib/subtitles.js';
 import { getSubText, SubtitleError } from './lib/subfetch.js';
 import { safeName, formatSize } from './lib/media.js';
 import { initI18n, t } from './lib/i18n.js';
-import { el, fieldLabel, modePicker, nameField, subsBlock } from './lib/ui.js';
+import { el, extrasBlock, fieldLabel, modePicker, nameField, subsBlock, waitClick } from './lib/ui.js';
+import { createExtras, errText } from './lib/dubjob.js';
+import { getSettings } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -111,7 +113,7 @@ async function downloadStream(url, label, isAudio, name, signal, hold = false) {
   log(t('readPl', { label }));
   const { pl } = await loadPlaylist(url);
   if (pl.isMaster) throw new Error(t('nested'));
-  if (pl.encrypted) throw new Error(t('encErr', { e: pl.encrypted }));
+  if (pl.encrypted) throw new Error(t('encWarn'));
   if (!pl.endList) log(t('liveWarn'));
   const type = playlistContentType(pl);
   log(t('segInfo', { n: pl.segments.length, m: Math.round(pl.duration / 60), type: type.toUpperCase() }));
@@ -133,13 +135,15 @@ async function downloadStream(url, label, isAudio, name, signal, hold = false) {
 }
 
 /** Video + audio riêng: ghép thành một MP4 nếu cả hai là fMP4, không thì lưu 2 file. Trả về tên các file đã lưu. */
-async function saveMerged(files, name) {
+async function saveMerged(files, name, onMerged) {
   if (files.every((f) => f.mp4)) {
     try {
       const streams = [];
       for (const f of files) streams.push({ data: new Uint8Array(await f.blob.arrayBuffer()) });
       const out = muxMp4(streams);
-      await save(new Blob(out.parts, { type: 'video/mp4' }), `${name}.mp4`);
+      const blob = new Blob(out.parts, { type: 'video/mp4' });
+      await save(blob, `${name}.mp4`);
+      onMerged(blob);
       return [`${name}.mp4`];
     } catch (e) {
       console.warn('mux', e);
@@ -147,13 +151,24 @@ async function saveMerged(files, name) {
     }
   }
   for (const f of files) await save(f.blob, f.name);
+  if (ui.extras?.value().dub) {
+    // Đoạn TS: vẫn ghép được để lồng tiếng.
+    try {
+      const streams = [];
+      for (const f of files) streams.push({ data: new Uint8Array(await f.blob.arrayBuffer()) });
+      onMerged(new Blob(muxMp4(streams).parts, { type: 'video/mp4' }));
+    } catch (e) {
+      console.warn('mux', e);
+    }
+  }
   return files.map((f) => f.name);
 }
 
 const TAB = params.has('tab') ? +params.get('tab') : undefined;
 const subErrText = (e) => (e instanceof SubtitleError ? t('sub_' + e.code, { d: e.detail }) : e.message);
 
-async function downloadSubtitle(media, fmt, name, signal) {
+/** Nội dung phụ đề của một mục (file, đoạn HLS, playlist phụ đề). */
+async function subtitleText(media, name, signal) {
   const opt = { inline, tabId: TAB, frameId: media.frameId, ref: REF, signal };
   log(t('subLog', { name: [media.NAME, media.LANGUAGE].filter(Boolean).join(' · ') || name }));
   let vttText;
@@ -183,7 +198,11 @@ async function downloadSubtitle(media, fmt, name, signal) {
     }
   }
   if (!vttText.includes('-->')) throw new SubtitleError('empty');
-  const out = convert(vttText, fmt);
+  return vttText;
+}
+
+async function downloadSubtitle(media, fmt, name, signal) {
+  const out = convert(await subtitleText(media, name, signal), fmt);
   await save(new Blob([out], { type: fmt === 'srt' ? 'application/x-subrip' : 'text/vtt' }), `${name}.${fmt}`);
 }
 
@@ -252,6 +271,13 @@ function buildNameForm(hasVideo, subs) {
   }
 }
 
+async function buildExtras(hasVideo, subs) {
+  if (!subs.length) return;
+  const to = params.get('to');
+  ui.extras = extrasBlock({ settings: await getSettings(), canDub: hasVideo, preset: to && { dub: true, to } });
+  $('subsBox').append(ui.extras.el);
+}
+
 async function init() {
   await initI18n();
   document.title = t('hlsTitle');
@@ -277,6 +303,7 @@ async function init() {
       if (!pl.variants.length) $('variantRow').hidden = true;
       buildNameForm(pl.variants.length > 0, master.subs);
       fillAudio();
+      await buildExtras(pl.variants.length > 0, master.subs);
     } else {
       master = { variants: [{ url: SRC }], media: [], subs: fromPage };
       const type = playlistContentType(pl);
@@ -288,9 +315,15 @@ async function init() {
         $('variantRow').hidden = true;
       }
       buildNameForm(master.variants.length > 0, master.subs);
-      if (pl.encrypted) warn(t('encWarn', { e: pl.encrypted }));
+      await buildExtras(master.variants.length > 0, master.subs);
+      if (pl.encrypted) {
+        warn(t('encWarn'));
+        $('start').disabled = true;
+        return;
+      }
     }
     log(t('ready'));
+    if (params.has('auto')) start(); // mở từ nút trên video: tải ngay
   } catch (e) {
     warn(t('plReadFail', { msg: e.message }));
   }
@@ -300,7 +333,8 @@ async function start() {
   const mode = ui.mode?.value() || 'both';
   const wantVideo = mode !== 'subs' && master.variants.length > 0;
   const subs = mode !== 'video' && ui.subs ? ui.subs.picker.selected() : [];
-  if (!wantVideo && !subs.length) return log(t('nothingSelected'), 'err');
+  const want = ui.extras?.value() || {};
+  if (!wantVideo && !subs.length && !want.translate) return log(t('nothingSelected'), 'err');
 
   controller = new AbortController();
   const { signal } = controller;
@@ -308,6 +342,19 @@ async function start() {
   $('stop').disabled = false;
   progress(0);
   const files = [];
+  const extras = createExtras({
+    subs: master.subs,
+    extras: { ...want, dub: want.dub && wantVideo },
+    base: () => ui.video?.value() || BASE,
+    fmt: ui.subs?.format(),
+    textOf: (m) => subtitleText(m, '', signal),
+    save,
+    log,
+    step: (msg, p) => (status(msg), progress(p)),
+    needClick: () => waitClick($('subsBox'), t('packButton')),
+    signal,
+  });
+  let source = null;
   try {
     // Phụ đề trước: link phụ đề thường hết hạn trong lúc tải video dài.
     const fmt = ui.subs?.format() || 'srt';
@@ -318,6 +365,12 @@ async function start() {
         if (signal.aborted) throw e;
         log(t('subErr', { msg: subErrText(e) }), 'err');
       }
+    }
+    try {
+      await extras.prepare();
+    } catch (e) {
+      if (signal.aborted) throw e;
+      log(t('extraErr', { msg: errText(e) }), 'err');
     }
     if (wantVideo) {
       const sepAudio = !$('audioRow').hidden && $('audio').value;
@@ -331,8 +384,20 @@ async function start() {
           await save(video.blob, video.name); // giữ phần video đã tải xong
           throw e;
         }
-        files.push(...(await saveMerged([video, audio], ui.video.value())));
-      } else files.push(video.name);
+        files.push(...(await saveMerged([video, audio], ui.video.value(), (b) => (source = b))));
+      } else {
+        files.push(video.name);
+        source = video.blob;
+      }
+      if (want.dub) {
+        try {
+          if (!source) throw new Error(t('muxFail'));
+          await extras.dub(source, 0);
+        } catch (e) {
+          if (signal.aborted) throw e;
+          log(t('extraErr', { msg: errText(e) }), 'err');
+        }
+      }
     }
     progress(1);
     status(t('done'));
