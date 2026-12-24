@@ -1,4 +1,5 @@
 import { parsePlaylist, playlistContentType, describeVariant } from './lib/hls.js';
+import { muxMp4 } from './lib/mux.js';
 import { allowReferer, fetchWithRetry, getRecordedHeaders } from './lib/net.js';
 import { convert } from './lib/subtitles.js';
 import { getSubText, SubtitleError } from './lib/subfetch.js';
@@ -106,7 +107,7 @@ function save(blob, filename) {
   });
 }
 
-async function downloadStream(url, label, isAudio, name, signal) {
+async function downloadStream(url, label, isAudio, name, signal, hold = false) {
   log(t('readPl', { label }));
   const { pl } = await loadPlaylist(url);
   if (pl.isMaster) throw new Error(t('nested'));
@@ -126,9 +127,27 @@ async function downloadStream(url, label, isAudio, name, signal) {
   const parts = await fetchSegments(pl, label, signal);
   const ext = type === 'mp4' ? (isAudio ? 'm4a' : 'mp4') : type;
   const mime = { mp4: 'video/mp4', m4a: 'audio/mp4', ts: 'video/mp2t', aac: 'audio/aac' }[ext] || 'application/octet-stream';
-  const filename = `${name}.${ext}`;
-  await save(new Blob(parts, { type: mime }), filename);
-  return filename;
+  const file = { blob: new Blob(parts, { type: mime }), name: `${name}.${ext}`, mp4: type === 'mp4' };
+  if (!hold) await save(file.blob, file.name);
+  return file;
+}
+
+/** Video + audio riêng: ghép thành một MP4 nếu cả hai là fMP4, không thì lưu 2 file. Trả về tên các file đã lưu. */
+async function saveMerged(files, name) {
+  if (files.every((f) => f.mp4)) {
+    try {
+      const streams = [];
+      for (const f of files) streams.push({ data: new Uint8Array(await f.blob.arrayBuffer()) });
+      const out = muxMp4(streams);
+      await save(new Blob(out.parts, { type: 'video/mp4' }), `${name}.mp4`);
+      return [`${name}.mp4`];
+    } catch (e) {
+      console.warn('mux', e);
+      log(t('muxFail'), 'err');
+    }
+  }
+  for (const f of files) await save(f.blob, f.name);
+  return files.map((f) => f.name);
 }
 
 const TAB = params.has('tab') ? +params.get('tab') : undefined;
@@ -301,11 +320,19 @@ async function start() {
       }
     }
     if (wantVideo) {
-      files.push(await downloadStream($('variant').value, t('video'), false, ui.video.value(), signal));
-      if (!$('audioRow').hidden && $('audio').value) {
+      const sepAudio = !$('audioRow').hidden && $('audio').value;
+      const video = await downloadStream($('variant').value, t('video'), false, ui.video.value(), signal, !!sepAudio);
+      if (sepAudio) {
         progress(0);
-        files.push(await downloadStream($('audio').value, t('audio'), true, ui.audio.value(), signal));
-      }
+        let audio;
+        try {
+          audio = await downloadStream(sepAudio, t('audio'), true, ui.audio.value(), signal, true);
+        } catch (e) {
+          await save(video.blob, video.name); // giữ phần video đã tải xong
+          throw e;
+        }
+        files.push(...(await saveMerged([video, audio], ui.video.value())));
+      } else files.push(video.name);
     }
     progress(1);
     status(t('done'));

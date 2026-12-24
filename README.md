@@ -21,7 +21,7 @@
 - **Rename before saving**: edit the video file name and each subtitle file name in the download dialog. Subtitles follow the video name (`lesson.en.srt`) so players like VLC/IINA load them automatically.
 - **Video + subtitles by default**: choose *Video only* or *Subtitles only* if you need just one.
 - **HLS downloader**: pick the quality and separate audio track, download segments in parallel, save as `.ts` or `.mp4` (fMP4), and convert subtitles to SRT or WebVTT.
-- **MediaSource recorder**: a fallback for players that stream through `blob:` with no usable link. It copies the data the player appends while the video plays.
+- **MediaSource recorder**: a fallback for players that stream through `blob:` with no usable link. It copies the data the player appends while the video plays, including what was buffered before you pressed record, and saves picture and sound as one MP4.
 - **Bilingual UI**: English / Tiếng Việt, switchable in the popup. Ships the Be Vietnam Pro font locally, so it works offline.
 
 ## Install (developer mode)
@@ -46,7 +46,7 @@
 | DASH (`.mpd`) | **Copy yt-dlp command** and run it in a terminal. |
 | MSE recorder | Pick a speed, click **● Record from start**, let the video play to the end without seeking, then click **■ Stop & save…**. |
 
-Separate video and audio files can be merged with [ffmpeg](https://ffmpeg.org/):
+Separate MP4 video and audio streams are merged automatically. Other formats (WebM, TS) are saved as two files, which you can merge with [ffmpeg](https://ffmpeg.org/):
 
 ```bash
 ffmpeg -i name.video.mp4 -i name.audio.m4a -c copy name.mp4
@@ -61,6 +61,7 @@ ffmpeg -i name.video.mp4 -i name.audio.m4a -c copy name.mp4
 | `popup.js` | Scans `<video>`, `<track>` and `textTracks` in every frame, groups the results and renders the UI. |
 | `downloader.js` | HLS downloader: parallel segment download, concatenation, and subtitle merging and conversion. |
 | `saver.js` | Pulls an MSE recording from the page in chunks and saves it. |
+| `lib/mux.js` | Merges fragmented MP4 video and audio into one regular MP4, without re-encoding. |
 | `lib/group.js` | Deduplication: merges playlists, picks the playing video, keeps one subtitle per language. |
 | `lib/hls.js`, `lib/subtitles.js` | HLS playlist parser; VTT/SRT parser and converter. |
 | `lib/net.js` | Replays the player's `Referer`/`Origin` headers through `declarativeNetRequest` session rules. |

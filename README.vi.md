@@ -46,7 +46,7 @@
 | DASH (`.mpd`) | Bấm **Copy lệnh yt-dlp** rồi chạy trong Terminal. |
 | Ghi luồng MSE | Chọn tốc độ, bấm **● Ghi từ đầu**, để video chạy hết (không tua), rồi bấm **■ Dừng & lưu…**. |
 
-Nếu video và audio ra 2 file riêng, ghép lại bằng [ffmpeg](https://ffmpeg.org/):
+Hình và tiếng dạng MP4 được tự động ghép thành một file. Định dạng khác (WebM, TS) ra 2 file riêng, ghép lại bằng [ffmpeg](https://ffmpeg.org/):
 
 ```bash
 ffmpeg -i ten.video.mp4 -i ten.audio.m4a -c copy ten.mp4

@@ -123,6 +123,38 @@
   } catch (_) {}
 
   // ---------- 3. Ghi MediaSource ----------
+  // Player thường nạp sẵn 30–60 giây trước khi người dùng bấm ghi và KHÔNG nạp lại khi tua về 0,
+  // nên luôn giữ phần nạp đầu tiên (`pre`) để bản ghi không bị mất đoạn đầu.
+  const PRE_MAX = 64 * 1024 * 1024;
+  let preBytes = 0;
+  function dropPre(r) {
+    for (const c of r.pre) preBytes -= c.u8.byteLength;
+    r.pre = [];
+    r.preInit = null;
+  }
+  const newRec = (extra) => ({ id: S.sbs.length, init: null, chunks: [], bytes: 0, pre: [], preInit: null, preFull: false, appends: 0, created: Date.now(), ...extra });
+  // Thêm một lần append vào danh sách, luôn kèm init segment đang dùng ở phía trước.
+  function push(list, r, u8, off, lastInit) {
+    if (r.init && lastInit !== r.init && u8 !== r.init) list.push({ u8: r.init, off });
+    list.push({ u8, off });
+    return r.init;
+  }
+  function keep(r, u8, off) {
+    if (!r.preFull && preBytes + u8.byteLength > PRE_MAX) {
+      for (const x of S.sbs) if (x !== r && !isLive(x)) dropPre(x);
+      if (preBytes + u8.byteLength > PRE_MAX) r.preFull = true;
+    }
+    if (!r.preFull) {
+      const n = r.pre.length;
+      r.preInit = push(r.pre, r, u8, off, r.preInit);
+      for (const c of r.pre.slice(n)) preBytes += c.u8.byteLength;
+    }
+    if (S.recording) {
+      const n = r.chunks.length;
+      r.lastInit = push(r.chunks, r, u8, off, r.lastInit);
+      for (const c of r.chunks.slice(n)) r.bytes += c.u8.byteLength;
+    }
+  }
   const sbMap = new WeakMap();
   function u8Of(data) {
     if (data instanceof ArrayBuffer) return new Uint8Array(data);
@@ -159,7 +191,8 @@
       const origAdd = MS.prototype.addSourceBuffer;
       MS.prototype.addSourceBuffer = function (mime) {
         const sb = origAdd.call(this, mime);
-        const rec = { id: S.sbs.length, mime: String(mime), init: null, chunks: [], bytes: 0, appends: 0, created: Date.now(), sb, ms: this };
+        for (const x of S.sbs) if (!isLive(x)) dropPre(x);
+        const rec = newRec({ mime: String(mime), sb, ms: this });
         sbMap.set(sb, rec);
         S.sbs.push(rec);
         return sb;
@@ -170,7 +203,7 @@
         try {
           if (!rec) {
             // SourceBuffer tạo trước khi script được chèn → đăng ký muộn, đoán loại từ dữ liệu.
-            rec = { id: S.sbs.length, mime: guessMime(u8Of(data)), init: null, chunks: [], bytes: 0, appends: 0, created: Date.now(), late: true, sb: this };
+            rec = newRec({ mime: guessMime(u8Of(data)), late: true, sb: this });
             sbMap.set(this, rec);
             S.sbs.push(rec);
           } else if (rec.late && /unknown/.test(rec.mime)) {
@@ -184,10 +217,10 @@
               rec.appends++;
               rec.last = Date.now();
               const init = isInit(u8);
-              if (init) rec.init = u8.slice();
-              if (S.recording) {
-                rec.chunks.push(init ? rec.init : u8.slice());
-                rec.bytes += u8.byteLength;
+              if (init || S.recording || !rec.preFull) {
+                const copy = u8.slice();
+                if (init) rec.init = copy;
+                keep(rec, copy, this.timestampOffset || 0);
               }
             }
           } catch (_) {}
@@ -207,7 +240,16 @@
   }
 
   S.startRecording = (rate = 1, fromStart = true) => {
-    for (const r of S.sbs) { r.chunks = []; r.bytes = 0; }
+    // Bắt đầu bằng phần player đã nạp sẵn (và bản ghi trước của cùng video, nếu có).
+    // Dữ liệu trùng thời điểm được lib/mux.js loại bỏ khi ghép.
+    for (const r of S.sbs) {
+      const live = isLive(r);
+      if (!live) dropPre(r);
+      const had = new Set(r.pre.map((c) => c.u8));
+      r.chunks = live ? [...r.pre, ...r.chunks.filter((c) => !had.has(c.u8))] : [];
+      r.bytes = r.chunks.reduce((a, c) => a + c.u8.byteLength, 0);
+      r.lastInit = r.chunks.length ? r.lastInit || r.preInit : null;
+    }
     S.recording = true;
     const v = mainVideo();
     if (v) {
@@ -221,7 +263,7 @@
     const v = mainVideo();
     if (v) v.playbackRate = 1;
   };
-  S.clear = () => { for (const r of S.sbs) { r.chunks = []; r.bytes = 0; } };
+  S.clear = () => { for (const r of S.sbs) { r.chunks = []; r.bytes = 0; r.lastInit = null; } };
   // SourceBuffer còn gắn với MediaSource đang mở (player tạo lại MediaSource khi đổi video/chất lượng).
   function isLive(r) {
     try {
@@ -238,7 +280,7 @@
       drm: S.drm,
       late: S.late,
       hasMSE: !!(window.MediaSource || window.ManagedMediaSource),
-      sbs: S.sbs.map((r) => ({ id: r.id, mime: r.mime.replace(';unknown', ''), bytes: r.bytes, chunks: r.chunks.length, appends: r.appends, hasInit: !!r.init, live: isLive(r) })),
+      sbs: S.sbs.map((r) => ({ id: r.id, ms: r.ms ? S.sbs.findIndex((x) => x.ms === r.ms) : -1, mime: r.mime.replace(';unknown', ''), bytes: r.bytes, chunks: r.chunks.length, appends: r.appends, hasInit: !!r.init, live: isLive(r) })),
       found: S.found,
       video: v ? { t: v.currentTime, d: v.duration, ended: v.ended, rate: v.playbackRate } : null,
     };
@@ -256,10 +298,9 @@
   S.prepare = (id) => {
     const r = S.sbs[id];
     if (!r || !r.chunks.length) return null;
-    const parts = r.chunks[0] === r.init || !r.init ? r.chunks : [r.init, ...r.chunks];
     const info = fileInfo(r);
-    prepared[id] = new Blob(parts, { type: info.type });
-    return { ...info, size: prepared[id].size, hasInit: !!r.init };
+    prepared[id] = new Blob(r.chunks.map((c) => c.u8), { type: info.type });
+    return { ...info, size: prepared[id].size, hasInit: !!r.init, chunks: r.chunks.map((c) => [c.u8.byteLength, c.off]) };
   };
   S.readPart = (id, start, end) =>
     new Promise((resolve, reject) => {
@@ -272,25 +313,5 @@
     });
   S.release = (id) => {
     delete prepared[id];
-  };
-
-  S.save = (base, id) => {
-    const r = S.sbs[id];
-    if (!r || !r.chunks.length) return false;
-    const parts = r.chunks[0] === r.init || !r.init ? r.chunks : [r.init, ...r.chunks];
-    const type = r.mime.split(';')[0].trim();
-    const ext = /webm/.test(type) ? 'webm' : type === 'audio/mp4' ? 'm4a' : type === 'audio/mpeg' ? 'mp3' : /mp2t/.test(type) ? 'ts' : 'mp4';
-    const kind = type.startsWith('audio') ? 'audio' : 'video';
-    const blob = new Blob(parts, { type });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    const sameKind = S.sbs.filter((x) => x.chunks.length && x.mime.split(';')[0] === r.mime.split(';')[0]).length > 1;
-    a.download = `${base}.${kind}${sameKind ? '-' + (r.id + 1) : ''}.${ext}`;
-    a.style.display = 'none';
-    (document.body || document.documentElement).appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 120000);
-    return a.download;
   };
 })();
