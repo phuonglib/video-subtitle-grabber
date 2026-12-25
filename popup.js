@@ -57,6 +57,7 @@ function scanPage() {
   walk(document);
   for (const v of players) {
     const srcs = [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map((s) => s.src)];
+    if (String(v.srcObject) === '[object MediaSourceHandle]') srcs.push('mediasource:'); // MediaSource chạy trong Worker
     const box = v.getBoundingClientRect();
     const visible = v.tagName === 'AUDIO' || box.width * box.height > 400;
     for (const s of srcs) if (s) media.push({ src: s, visible, tag: v.tagName.toLowerCase(), w: v.videoWidth || 0, h: v.videoHeight || 0 });

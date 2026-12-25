@@ -90,7 +90,10 @@ async function subText(s, inline) {
   try {
     const st = await call('status');
     if (!st) throw new Error(t('noRecorder'));
-    const tracks = st.sbs.filter((s) => s.chunks > 0);
+    // Trang nạp trước nhiều video (Reels) → chỉ lấy luồng của video đã ghi.
+    const all = st.sbs.filter((s) => s.chunks > 0);
+    const own = all.filter((s) => s.own);
+    const tracks = own.length ? own : all;
     if (!tracks.length) throw new Error(t('nothingRec'));
     const { inline, subs } = await loadStash();
 

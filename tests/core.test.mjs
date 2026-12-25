@@ -44,6 +44,7 @@ const srt = convert(vtt,'srt'); console.log(srt);
 assert.equal(parseCues(srt).length, 2);
 console.log(convert(srt,'vtt'));
 assert.equal(classify('https://a.com/v.mp4?x=1','video/mp4',{'content-length':'5000000'}).kind,'video');
+assert.equal(classify('https://a.com/v.mp4?x=1&bytestart=906&byteend=900000','video/mp4',{'content-length':'5000000'}), null);
 assert.equal(classify('https://a.com/s/1.ts','video/mp2t',{}), null);
 assert.equal(classify('https://a.com/p','application/vnd.apple.mpegurl',{}).kind,'hls');
 assert.equal(classify('https://a.com/s.vtt','',{}).kind,'subtitle');

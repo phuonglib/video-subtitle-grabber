@@ -7,3 +7,6 @@ node_modules/
 
 # Landing page (deployed separately to Cloudflare Pages)
 site/
+
+# Store submission pack (on hold, kept local)
+store/

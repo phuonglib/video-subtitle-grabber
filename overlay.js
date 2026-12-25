@@ -317,7 +317,7 @@
       btn.setAttribute('aria-busy', 'true');
       say(S('ovLooking'), true);
       try {
-        const r = await ask('grab', { src: v.currentSrc || v.src, duration: isFinite(v.duration) ? v.duration : 0, videos: ui.size, subs: await ownSubs(v), ...extra });
+        const r = await ask('grab', { src: v.currentSrc || v.src || (String(v.srcObject) === '[object MediaSourceHandle]' ? 'blob:' : ''), duration: isFinite(v.duration) ? v.duration : 0, videos: ui.size, subs: await ownSubs(v), ...extra });
         say(r.say);
         if (r.record) offer(r.record, extra.dub ? { dub: true, to: extra.to } : null);
       } catch (e) {

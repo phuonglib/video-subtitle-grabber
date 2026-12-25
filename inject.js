@@ -136,6 +136,21 @@
   } catch (_) {}
 
   // ---------- 3. Ghi MediaSource ----------
+  // Facebook Reels… chạy MediaSource trong Worker, nơi script này không với tới. Báo là trình duyệt không hỗ trợ
+  // để trình phát dùng cách thông thường ngay trên trang.
+  const msUrl = new WeakMap(); // MediaSource → địa chỉ blob: gắn vào thẻ <video>
+  try {
+    for (const M of [window.MediaSource, window.ManagedMediaSource]) {
+      if (M?.canConstructInDedicatedWorker) Object.defineProperty(M, 'canConstructInDedicatedWorker', { value: false, configurable: true, enumerable: true });
+    }
+    const origUrl = URL.createObjectURL;
+    URL.createObjectURL = function (x) {
+      const url = origUrl.apply(this, arguments);
+      if ([window.MediaSource, window.ManagedMediaSource].some((M) => M && x instanceof M)) msUrl.set(x, url);
+      return url;
+    };
+  } catch (_) {}
+
   // Player thường nạp sẵn 30–60 giây trước khi người dùng bấm ghi và KHÔNG nạp lại khi tua về 0,
   // nên luôn giữ phần nạp đầu tiên (`pre`) để bản ghi không bị mất đoạn đầu.
   const PRE_MAX = 64 * 1024 * 1024;
@@ -262,6 +277,10 @@
   let watched = null;
   let ticker = 0;
   let endedAt = 0;
+  let last = null; // vị trí phát lần trước, để nhận ra video tự lặp lại
+  let shown = new Set(); // nguồn mà thẻ <video> đang ghi đã phát
+  // Video đang ghi hoặc vừa ghi xong; trang có thể còn video khác đã nạp sẵn.
+  const current = () => ((S.recording || S.finished) && watched?.isConnected && !moved() ? watched : mainVideo());
   function endRecording() {
     S.moved = moved();
     S.finished = true;
@@ -273,6 +292,11 @@
     if (!S.recording || !v) return;
     if (moved()) return endRecording();
     S.title = document.title;
+    if (v.currentSrc) shown.add(v.currentSrc);
+    // Reels tự phát lại từ đầu và không báo 'ended' → dừng khi vị trí phát quay vòng.
+    const was = last;
+    last = { t: v.currentTime, d: v.duration, src: v.currentSrc };
+    if (was && !inAd() && was.src === last.src && was.d === last.d && was.d - was.t < Math.max(1, v.playbackRate) && last.t < was.d / 2) return endRecording();
     // YouTube chuyển bài ngay khi hết → dừng sát cuối, khi trình phát đã nạp đủ tới hết video.
     if (YT && !inAd() && isFinite(v.duration) && v.duration > 0 && !v.seeking && v.duration - v.currentTime < 0.5 * v.playbackRate) {
       const b = v.buffered;
@@ -313,6 +337,8 @@
     }
     Object.assign(S, { recording: true, finished: false, moved: false, page: pageKey(), title: document.title });
     endedAt = 0;
+    last = null;
+    shown = new Set();
     const v = mainVideo();
     follow(v);
     clearInterval(ticker);
@@ -325,9 +351,9 @@
     }
   };
   S.stopRecording = () => {
+    const v = current();
     S.recording = false;
     clearInterval(ticker);
-    const v = mainVideo();
     if (v) v.defaultPlaybackRate = v.playbackRate = 1;
   };
   S.clear = () => { for (const r of S.sbs) { r.chunks = []; r.bytes = 0; r.lastInit = null; } };
@@ -341,7 +367,7 @@
     }
   }
   S.status = () => {
-    const v = mainVideo();
+    const v = current();
     return {
       recording: S.recording,
       finished: !!S.finished, // tự dừng vì hết video
@@ -352,7 +378,7 @@
       // Có đủ mọi dữ liệu player đã nạp từ đầu? (script cũ còn trong trang không có trường này)
       complete: S.sbs.some((r) => r.appends) && S.sbs.every((r) => !r.appends || !isLive(r) || (!r.late && !r.preFull)),
       hasMSE: !!(window.MediaSource || window.ManagedMediaSource),
-      sbs: S.sbs.map((r) => ({ id: r.id, ms: r.ms ? S.sbs.findIndex((x) => x.ms === r.ms) : -1, mime: r.mime.replace(';unknown', ''), bytes: r.bytes, chunks: r.chunks.length, appends: r.appends, hasInit: !!r.init, live: isLive(r) })),
+      sbs: S.sbs.map((r) => ({ id: r.id, ms: r.ms ? S.sbs.findIndex((x) => x.ms === r.ms) : -1, mime: r.mime.replace(';unknown', ''), bytes: r.bytes, chunks: r.chunks.length, appends: r.appends, hasInit: !!r.init, live: isLive(r), own: shown.has(msUrl.get(r.ms)) })),
       found: S.found,
       video: v ? { t: v.currentTime, d: v.duration, ended: v.ended, rate: v.playbackRate } : null,
     };
